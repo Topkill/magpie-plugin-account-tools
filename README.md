@@ -1,10 +1,11 @@
 # Magpie 面板签到与统计插件
 
-一个精简的 Magpie 供应商插件，只提供：
+一个精简的 Magpie 供应商插件，通过 `auth.checkin` 接入 Magpie 原生自动签到机制，受 Magpie 的供应商签到开关控制。
 
-- Magpie 每日自动签到（通过 `auth.checkin`，受 Magpie 的供应商签到开关控制）。
-- 账号卡片上的“手动签到”按钮。
-- 按需查看面板统计；账号卡片的“刷新统计”操作会触发 Magpie 重新读取统计。
+安装后插件有两类入口：
+
+- `设置 → 供应商`：签到区域由 Magpie 根据 `auth.checkin` 能力绘制，包含**签到状态、统计信息以及自动签到开关、手动签到按钮**
+- `设置 → 用量 → 概览` ：账号卡片显示**签到状态、统计信息以及自动签到开关、手动签到按钮**
 
 支持星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO。后三个站点没有签到接口，只提供统计读取。
 
@@ -28,7 +29,7 @@ magpie plugin add ./magpie-plugin-account-tools
 
 每个供应商分别登录，选择“面板令牌”，粘贴该站点网页面板的 `access_token` / `auth_token`。可选填 `refresh_token` 和账号标识。插件不会在登录时验证令牌；若令牌无效，统计/签到接口会显示站点返回的错误。
 
-要开启自动签到，在 Magpie 中打开对应供应商的签到开关。Magpie 每个北京时间日调用一次 `auth.checkin`；卡片里的“手动签到”按钮则随时执行同一套状态检查与领取逻辑。手动读取或刷新统计不会领取签到。
+要开启自动签到，按照上面所说插件的两类入口，在 Magpie 中打开对应供应商的自动签到开关。
 
 ## 可显示统计
 
