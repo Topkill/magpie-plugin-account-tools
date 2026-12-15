@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { prepareProvider } from "./provider-id.mjs"
 
 const SITES = Object.freeze({
   xingchi: Object.freeze({
@@ -377,8 +378,9 @@ async function readStats(input, site, providerId, auth, magpieInput) {
   return result
 }
 
-function createSitePlugin(input, site) {
-  const providerId = site.id
+async function createSitePlugin(input, site) {
+  const registration = await prepareProvider(input, site.id)
+  const providerId = registration.id
   return {
     config: async cfg => {
       cfg.provider ??= {}
@@ -398,6 +400,13 @@ function createSitePlugin(input, site) {
         prompts: [
           {
             type: "password",
+            key: "accessToken",
+            message: "面板 access_token / auth_token（必填）",
+            placeholder: "网页 access_token / auth_token",
+            validate: value => String(value ?? "").trim() ? undefined : ERR_NO_TOKEN,
+          },
+          {
+            type: "password",
             key: "refreshToken",
             message: "refresh_token（可选，用于面板会话续期）",
             placeholder: "网页 refresh_token",
@@ -409,8 +418,27 @@ function createSitePlugin(input, site) {
             placeholder: "name@example.com",
           },
         ],
+        async authorize(answers = {}) {
+          try {
+            const key = String(answers.accessToken ?? "").trim()
+            if (!key) return { type: "failed", error: ERR_NO_TOKEN }
+            await registration.beforeLogin()
+            return {
+              type: "success",
+              provider: providerId,
+              key,
+              metadata: {
+                refreshToken: String(answers.refreshToken ?? "").trim(),
+                accountId: String(answers.accountId ?? "").trim(),
+                accountTools: { siteId: site.id, providerId },
+              },
+            }
+          } catch (error) {
+            return { type: "failed", error: String(error.message ?? error) }
+          }
+        },
       }],
-      // No model/key validation occurs here. The API-method key field contains the panel JWT only.
+      // The panel token is stored as the API-method account key without remote validation.
       async loader() {
         return {
           baseURL: site.api,

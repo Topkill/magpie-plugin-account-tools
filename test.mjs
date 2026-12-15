@@ -14,6 +14,53 @@ const response = (data, status = 200) => new Response(JSON.stringify(data), {
 
 test.afterEach(() => { globalThis.fetch = originalFetch })
 
+test("every provider asks for a required access token before optional login fields", async () => {
+  for (const site of Object.values(_internal.SITES)) {
+    const plugin = await _internal.createSitePlugin({}, site)
+    const method = plugin.auth.methods[0]
+    assert.deepEqual(method.prompts.map(prompt => prompt.key), ["accessToken", "refreshToken", "accountId"], site.id)
+    const prompt = method.prompts[0]
+    assert.equal(prompt.type, "password")
+    assert.match(prompt.validate(" \t "), /access_token/)
+    assert.equal(prompt.validate("panel-jwt"), undefined)
+  }
+})
+
+test("panel login returns the access token as the account key without a network request", async () => {
+  let requests = 0
+  globalThis.fetch = async () => { requests++; throw new Error("unexpected fetch") }
+  const plugin = await ApikeyCasaAccountTools({})
+  const authorize = plugin.auth.methods[0].authorize
+  const result = await authorize({
+    accessToken: "  panel-jwt  ", refreshToken: "  refresh-jwt  ", accountId: "  user@example.test  ",
+  })
+  assert.equal(result.type, "success")
+  assert.equal(result.key, "panel-jwt")
+  assert.equal(result.provider, plugin.auth.provider)
+  assert.deepEqual(result.metadata, {
+    refreshToken: "refresh-jwt",
+    accountId: "user@example.test",
+    accountTools: { siteId: "apikey-casa", providerId: plugin.auth.provider },
+  })
+  const minimal = await authorize({ accessToken: "panel-jwt" })
+  assert.equal(minimal.type, "success")
+  assert.equal(minimal.key, "panel-jwt")
+  assert.equal(minimal.metadata.refreshToken, "")
+  assert.equal(minimal.metadata.accountId, "")
+  assert.equal(requests, 0)
+})
+
+test("account ID or refresh token alone does not complete panel login", async () => {
+  const plugin = await ApikeyCasaAccountTools({})
+  const authorize = plugin.auth.methods[0].authorize
+  for (const answers of [undefined, {}, { accountId: "user@example.test" }, { refreshToken: "refresh-jwt" }, { accessToken: " \t " }]) {
+    const result = await authorize(answers)
+    assert.equal(result.type, "failed")
+    assert.match(result.error, /access_token/)
+    assert.equal(result.key, undefined)
+  }
+})
+
 test("model list is empty and loader blocks without making a network request", async () => {
   let requests = 0
   globalThis.fetch = async () => { requests++; throw new Error("unexpected fetch") }
