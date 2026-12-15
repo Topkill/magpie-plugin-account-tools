@@ -35,6 +35,10 @@ const SITES = Object.freeze({
   keyruo: Object.freeze({
     id: "keyruo", name: "KEY RUO", panel: "https://api.keyruo.com", api: "https://api.keyruo.com/v1",
   }),
+  jarvisai: Object.freeze({
+    id: "jarvisai", name: "JarvisAI", panel: "https://jarvisai.to", api: "https://jarvisai.to/v1",
+    checkin: { style: "perks", status: "/perks/api/status", claim: "/perks/api/checkin" },
+  }),
 })
 
 const CHECKIN_ACTION = "manual-checkin"
@@ -55,6 +59,12 @@ function accountLabel(auth) {
 
 function beijingMonth(now = Date.now()) {
   return new Date(now + 8 * 60 * 60 * 1000).toISOString().slice(0, 7)
+}
+
+function nextBeijingMidnight(now = Date.now()) {
+  const shifted = new Date(now + 8 * 60 * 60 * 1000)
+  shifted.setUTCHours(24, 0, 0, 0)
+  return new Date(shifted.getTime() - 8 * 60 * 60 * 1000).toISOString()
 }
 
 function endpoint(site, path) {
@@ -81,11 +91,11 @@ async function requestJson(site, path, { token, method = "GET", body, signal } =
   try { parsed = JSON.parse(text) } catch { parsed = undefined }
   const data = parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed
   return {
-    ok: response.ok,
+    ok: response.ok && !(site.checkin?.style === "perks" && typeof data?.error === "string" && data.error),
     status: response.status,
     code: parsed?.code,
     reason: parsed?.reason,
-    message: parsed?.message,
+    message: parsed?.message ?? (site.checkin?.style === "perks" ? data?.error : undefined),
     data,
   }
 }
@@ -210,13 +220,24 @@ function checkinState(site, data) {
     credit: numberOrUndefined(value.today_reward),
     streak: numberOrUndefined(value.current_streak),
   }
+  if (style === "perks") {
+    const status = value.checkin && typeof value.checkin === "object" ? value.checkin : value
+    return {
+      enabled: status.enabled !== false && value.user?.banned !== true,
+      checked: status.done === true,
+      canCheck: true,
+      credit: numberOrUndefined(status.amount),
+      streak: numberOrUndefined(status.streak),
+      until: nextBeijingMidnight(),
+    }
+  }
   return undefined
 }
 
 function alreadyClaimed(result) {
   return result.status === 409 || result.code === 409 ||
     result.reason === "CHECKIN_ALREADY_CLAIMED" || result.data?.already_checked_in === true ||
-    /already|已签到|已领取/i.test(String(result.message ?? result.reason ?? ""))
+    /already|已签到|已签过|已领取/i.test(String(result.message ?? result.reason ?? ""))
 }
 
 function failedCheckin(result, fallback) {
@@ -242,13 +263,20 @@ async function doCheckin(input, site, providerId, auth, signal) {
     return {
       outcome: "done",
       ...(state.streak !== undefined ? { streak: state.streak } : {}),
-      message: `今天已签到${state.streak !== undefined ? ` · 连续/累计 ${state.streak}` : ""}`,
+      ...(state.until ? { until: state.until } : {}),
+      message: site.checkin.style === "perks"
+        ? `今天已签到${state.streak !== undefined ? `，连续 ${state.streak} 天` : ""}`
+        : `今天已签到${state.streak !== undefined ? ` · 连续/累计 ${state.streak}` : ""}`,
     }
   }
   if (!state.canCheck) return { outcome: "inactive", message: "当前不在可签到时段" }
 
   const claim = await client.request(site.checkin.claim, { method: "POST", signal })
-  if (alreadyClaimed(claim)) return { outcome: "done", message: "今天已经签过" }
+  if (alreadyClaimed(claim)) return {
+    outcome: "done",
+    ...(state.until ? { until: state.until } : {}),
+    message: "今天已经签过",
+  }
   if (!isSuccess(claim)) return failedCheckin(claim, "签到失败")
 
   const credit = numberOrUndefined(
@@ -263,7 +291,10 @@ async function doCheckin(input, site, providerId, auth, signal) {
     outcome: "claimed",
     ...(credit !== undefined ? { credit } : {}),
     ...(streak !== undefined ? { streak } : {}),
-    message: `签到成功${credit !== undefined ? ` · 奖励 ${credit}${unit}` : ""}`,
+    ...(state.until ? { until: state.until } : {}),
+    message: site.checkin.style === "perks"
+      ? `签到成功${credit !== undefined ? ` · 奖励 $${credit}` : ""}${streak !== undefined ? ` · 连续 ${streak} 天` : ""}`
+      : `签到成功${credit !== undefined ? ` · 奖励 ${credit}${unit}` : ""}`,
   }
 }
 
@@ -347,12 +378,20 @@ async function readStats(input, site, providerId, auth, magpieInput) {
   if (site.checkin && isSuccess(checkinResult)) {
     const state = checkinState(site, checkinResult.data)
     if (state?.enabled) {
-      const display = state.checked
-        ? `今日已签到${state.streak !== undefined ? ` · 连续/累计 ${state.streak}` : ""}`
-        : state.canCheck
-          ? `今日可签到${state.credit !== undefined ? ` · 奖励 ${state.credit}` : ""}`
-          : "今日暂不可签到"
-      windows.push({ name: "每日签到", display, aside: true })
+      const display = site.checkin.style === "perks"
+        ? state.checked
+          ? `今日已签到${state.streak !== undefined ? ` · 连续 ${state.streak} 天` : ""}`
+          : `今日可签到${state.credit !== undefined ? ` · 奖励 $${state.credit}` : ""}`
+        : state.checked
+          ? `今日已签到${state.streak !== undefined ? ` · 连续/累计 ${state.streak}` : ""}`
+          : state.canCheck
+            ? `今日可签到${state.credit !== undefined ? ` · 奖励 ${state.credit}` : ""}`
+            : "今日暂不可签到"
+      windows.push({
+        name: "每日签到", display,
+        ...(state.until ? { resetsAt: state.until } : {}),
+        aside: true,
+      })
     }
   }
 
@@ -477,6 +516,7 @@ export const QingxiangAccountTools = async input => createSitePlugin(input, SITE
 export const OpenMindsAccountTools = async input => createSitePlugin(input, SITES.openminds)
 export const AGIAccountTools = async input => createSitePlugin(input, SITES.agi)
 export const KeyRuoAccountTools = async input => createSitePlugin(input, SITES.keyruo)
+export const JarvisAIAccountTools = async input => createSitePlugin(input, SITES.jarvisai)
 
 // Kept as a non-function export: Magpie treats exported functions as plugins.
 export const _internal = Object.freeze({

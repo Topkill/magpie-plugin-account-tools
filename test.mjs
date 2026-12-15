@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   ApikeyCasaAccountTools,
   ApifuliAccountTools,
+  JarvisAIAccountTools,
   _internal,
 } from "./index.mjs"
 
@@ -11,6 +12,13 @@ const response = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { "content-type": "application/json" },
 })
+
+const assertBeijingReset = value => {
+  assert.match(value, /T16:00:00\.000Z$/)
+  const reset = Date.parse(value)
+  const now = Date.now()
+  assert.ok(reset > now - 1000 && reset <= now + 24 * 60 * 60 * 1000)
+}
 
 test.afterEach(() => { globalThis.fetch = originalFetch })
 
@@ -141,6 +149,127 @@ test("Apifuli usage loads on demand from panel only and exposes card actions", a
   assert.equal(requests.length, 3)
   assert.ok(requests.every(x => x.url.hostname === "apifuli.com"))
   assert.ok(requests.every(x => !/\/models|\/responses|\/keys/.test(x.url.pathname)))
+})
+
+test("JarvisAI usage reads panel balance and perks check-in state", async () => {
+  const requests = []
+  globalThis.fetch = async (url, init = {}) => {
+    const parsed = new URL(url)
+    requests.push({ url: parsed, init })
+    if (parsed.pathname.endsWith("/usage/dashboard/stats")) {
+      return response({ code: 0, data: { unit: "USD", total_actual_cost: 4.25 } })
+    }
+    if (parsed.pathname.endsWith("/user/profile")) {
+      return response({ code: 0, data: { balance: 12.5, dedicated_balance: 3 } })
+    }
+    if (parsed.pathname === "/perks/api/status") {
+      return response({ user: { banned: false }, checkin: { done: false, amount: 0.25, streak: 7 } })
+    }
+    throw new Error(`Unexpected route ${parsed.pathname}`)
+  }
+
+  const plugin = await JarvisAIAccountTools({ magpie: { cardActions: true } })
+  const result = await plugin.auth.usage(async () => ({ key: "panel-jwt", accountId: "jarvis@example.test" }))
+  assert.equal(plugin.auth.provider, "jarvisai")
+  assert.equal(plugin.provider.id, "jarvisai")
+  assert.equal(result.balance, "12.50 USD")
+  assert.ok(result.windows.some(row => row.name === "累计消费" && row.display === "4.25 USD"))
+  assert.ok(result.windows.some(row => row.name === "每日签到" && row.display === "今日可签到 · 奖励 $0.25"))
+  assertBeijingReset(result.windows.find(row => row.name === "每日签到").resetsAt)
+  assert.ok(result.actions.some(action => action.id === "manual-checkin"))
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests.map(item => item.url.pathname), [
+    "/api/v1/usage/dashboard/stats", "/api/v1/user/profile", "/perks/api/status",
+  ])
+  assert.ok(requests.every(item => item.init.headers.authorization === "Bearer panel-jwt"))
+  assert.ok(requests.every(item => item.url.origin === "https://jarvisai.to" && (item.init.method ?? "GET") === "GET"))
+})
+
+test("JarvisAI check-in claims perks and preserves streak", async () => {
+  const requests = []
+  globalThis.fetch = async (url, init = {}) => {
+    const parsed = new URL(url)
+    requests.push({ url: parsed, init })
+    if (init.method === "POST") return response({ amount: 0.25, streak: 8 })
+    return response({ user: { banned: false }, checkin: { done: false, amount: 0.25, streak: 7 } })
+  }
+
+  const plugin = await JarvisAIAccountTools({})
+  const result = await plugin.auth.checkin(async () => ({ key: "panel-jwt" }))
+  assert.equal(result.outcome, "claimed")
+  assert.equal(result.credit, 0.25)
+  assert.equal(result.streak, 8)
+  assertBeijingReset(result.until)
+  assert.match(result.message, /奖励 \$0\.25/)
+  assert.deepEqual(requests.map(item => [item.url.pathname, item.init.method ?? "GET"]), [
+    ["/perks/api/status", "GET"], ["/perks/api/checkin", "POST"],
+  ])
+})
+
+test("JarvisAI does not claim again or claim for a banned account", async () => {
+  const requests = []
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url: new URL(url), init })
+    if (requests.length === 1) return response({ user: { banned: false }, checkin: { done: true, streak: 8 } })
+    return response({ user: { banned: true }, checkin: { done: false, amount: 0.25, streak: 0 } })
+  }
+
+  const alreadyDone = await _internal.doCheckin(
+    {}, _internal.SITES.jarvisai, "jarvisai", { key: "panel-jwt" },
+  )
+  const banned = await _internal.doCheckin(
+    {}, _internal.SITES.jarvisai, "jarvisai", { key: "panel-jwt" },
+  )
+  assert.equal(alreadyDone.outcome, "done")
+  assert.equal(alreadyDone.streak, 8)
+  assertBeijingReset(alreadyDone.until)
+  assert.equal(banned.outcome, "inactive")
+  assert.equal(requests.length, 2)
+  assert.ok(requests.every(item => item.init.method !== "POST"))
+})
+
+test("JarvisAI distinguishes duplicate claims from expired sessions and service failures", async () => {
+  for (const [status, error, outcome] of [
+    [409, "今天已签过", "done"],
+    [401, "请先登录", "failed"],
+    [200, "请先登录", "failed"],
+    [500, "福利服务暂不可用", "failed"],
+  ]) {
+    const paths = []
+    globalThis.fetch = async (url, init = {}) => {
+      paths.push(new URL(url).pathname)
+      if (init.method === "POST") return response({ error }, status)
+      return response({ user: { banned: false }, checkin: { done: false, amount: 0.25 } })
+    }
+    const plugin = await JarvisAIAccountTools({})
+    const result = await plugin.auth.checkin(async () => ({ key: "panel-jwt" }))
+    assert.equal(result.outcome, outcome, `${status}: ${error}`)
+    if (outcome === "done") assertBeijingReset(result.until)
+    else assert.equal(result.message, error)
+    assert.deepEqual(paths, ["/perks/api/status", "/perks/api/checkin"])
+  }
+})
+
+test("JarvisAI reports a status error without claiming or showing a check-in window", async () => {
+  const paths = []
+  globalThis.fetch = async (url, init = {}) => {
+    const path = new URL(url).pathname
+    paths.push(path)
+    assert.notEqual(init.method, "POST")
+    if (path === "/perks/api/status") return response({ error: "请先登录" })
+    if (path === "/api/v1/usage/dashboard/stats") return response({ code: 0, data: { today_cost: 0 } })
+    if (path === "/api/v1/user/profile") return response({ code: 0, data: { balance: 0 } })
+    throw new Error(`Unexpected route ${path}`)
+  }
+  const plugin = await JarvisAIAccountTools({})
+  const getAuth = async () => ({ key: "panel-jwt" })
+  const result = await plugin.auth.checkin(getAuth)
+  assert.equal(result.outcome, "failed")
+  assert.equal(result.message, "请先登录")
+  const usage = await plugin.auth.usage(getAuth)
+  assert.equal(usage.balance, "0.00 USD")
+  assert.ok(!usage.windows.some(row => row.name === "每日签到"))
+  assert.equal(paths.length, 4)
 })
 
 test("providers without check-in report inactive and issue no request", async () => {

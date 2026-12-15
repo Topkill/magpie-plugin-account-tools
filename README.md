@@ -11,7 +11,7 @@
 
 ID 冲突导致供应商 ID 改变时，旧登录记录仍留在原 ID 下，插件不复制或删除凭据；请在新供应商 ID 下重新登录。新的自动签到开关和时间也按新 ID 设置。
 
-支持星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO。后三个站点没有签到接口，只提供统计读取。
+支持星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、JarvisAI。本插件中的 OpenMinds、AGI 和 KEY RUO 仅提供统计读取。
 
 ## 明确不做
 
@@ -53,7 +53,8 @@ magpie plugin add ./magpie-plugin-account-tools
 - ChatflowsAI / OmniAI：`/api/checkin/status`、`/api/checkin`
 - Apifuli / Apikey Casa：`/api/v1/redeem/checkin`
 - 轻享AI：`/api/v1/check-in/status`、`/api/v1/check-in`
-- OpenMinds / AGI / KEY RUO：无签到活动
+- JarvisAI：`https://jarvisai.to` 面板，`/perks/api/status` 读取福利签到状态，`/perks/api/checkin` 领取；状态含 `checkin.done`、奖励金额与连续天数，北京时间 00:00 重置。
+- OpenMinds / AGI / KEY RUO：本插件仅接入统计读取。
 
 请求目标固定为每个站点的 HTTPS 面板 origin，拒绝跨 origin 地址和重定向。此插件不会尝试访问其他目标。
 

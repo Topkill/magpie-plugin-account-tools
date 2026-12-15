@@ -1,12 +1,12 @@
 {
   "name": "magpie-plugin-account-tools",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Minimal panel check-in and on-demand usage cards for Xingchi-family providers",
   "type": "module",
   "main": "./index.mjs",
   "files": ["index.mjs", "provider-id.mjs", "README.md", "test.mjs"],
   "scripts": { "test": "node --test" },
-  "keywords": ["magpie-plugin", "checkin", "usage", "xingchi", "apifuli", "apikey-casa"],
+  "keywords": ["magpie-plugin", "checkin", "usage", "xingchi", "apifuli", "apikey-casa", "jarvisai"],
   "license": "MIT",
   "magpie": {
     "name": "magpie account tools (check-in + stats)",
