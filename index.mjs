@@ -418,7 +418,15 @@ async function readStats(input, site, providerId, auth, magpieInput) {
 }
 
 async function createSitePlugin(input, site) {
-  const registration = await prepareProvider(input, site.id)
+  let registration
+  try {
+    registration = await prepareProvider(input, site.id)
+  } catch (error) {
+    // Magpie initializes all exports together. One site's identity problem must
+    // not prevent the other providers from loading or register a different ID.
+    console.error(`[account-tools] ${site.id} 未注册：${String(error?.message ?? error)}`)
+    return {}
+  }
   const providerId = registration.id
   return {
     config: async cfg => {
